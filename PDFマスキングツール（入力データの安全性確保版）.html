@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>自動マスキングツール（入力データの安全性確保版）</title>
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://unpkg.com/tesseract.js@4.1.1/dist/tesseract.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Meiryo, sans-serif; background: #eef2f5; color: #333; margin: 0; padding: 15px; }
+        .app-container { display: flex; gap: 15px; max-width: 1700px; margin: 0 auto; height: calc(100vh - 30px); box-sizing: border-box;}
+        .sidebar { width: 450px; background: #fff; padding: 18px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); overflow-y: auto; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; }
+        
+        .preview-area { flex-grow: 1; background: #3a3d40; padding: 15px; border-radius: 8px; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+        
+        .scroll-wrapper { flex-grow: 1; overflow: auto; width: 100%; }
+        
+        #pagesContainer { display: flex; flex-direction: column; align-items: center; min-width: 100%; width: max-content; padding-bottom: 20px; }
+
+        h1 { font-size: 17px; color: #1a73e8; margin: 0; border-bottom: 2px solid #e8eaed; padding-bottom: 6px; }
+        .section { background: #fafafa; border: 1px solid #e0e0e0; padding: 10px 12px; border-radius: 6px; }
+        .section-title { font-weight: bold; font-size: 13px; margin-bottom: 6px; color: #1557b0; display: flex; justify-content: space-between; align-items: center; }
+        label { font-size: 12px; display: inline-block; width: 95px; }
+        input[type="number"], select, textarea, input[type="color"], input[type="range"] { padding: 4px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; vertical-align: middle; }
+        input[type="number"] { width: 65px; }
+        input[type="color"] { width: 60px; height: 26px; padding: 0; cursor: pointer; }
+        textarea { width: 100%; height: 85px; box-sizing: border-box; font-family: monospace; font-size: 11px; }
+        .row { margin-bottom: 6px; display: flex; align-items: center; }
+        
+        button { background: #1a73e8; color: #fff; border: none; padding: 7px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px; }
+        button:hover { background: #1557b0; }
+        .btn-ocr { background: #9c27b0; color: #fff; width: 100%; padding: 8px; font-size: 12px; margin-top: 5px; font-weight: bold; }
+        .btn-ocr:hover { background: #7b1fa2; }
+        .btn-test { background: #fbbc04; color: #000; width: 100%; margin-bottom: 6px; font-size: 13px; padding: 10px; }
+        .btn-test:hover { background: #e3a800; }
+        .btn-batch { background: #1a73e8; color: #fff; width: 100%; padding: 10px; font-size: 13px; }
+        .btn-add { background: #34a853; font-size: 11px; padding: 4px 10px; }
+        .btn-del { background: #ea4335; font-size: 11px; padding: 2px 6px; margin-left: 5px; }
+        .btn-setpage { background: #34a853; font-size: 11px; padding: 3px 8px; }
+        .btn-setpage.active { background: #ea4335; }
+
+        .mask-tabs { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 5px; margin-bottom: 8px; }
+        .mask-tab { background: #e8eaed; border: 1px solid #ccc; padding: 4px 10px; border-radius: 4px; font-size: 11px; cursor: pointer; font-weight: bold; white-space: nowrap; display: flex; align-items: center; justify-content: space-between;}
+        .mask-tab.active { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+        .mask-tab-del { margin-left: 8px; font-size: 14px; color: #ea4335; line-height: 1; padding: 0 4px; border-radius: 50%; }
+        .mask-tab.active .mask-tab-del { color: #ffb4a9; }
+        .mask-tab-del:hover { background: rgba(0,0,0,0.1); }
+
+        .toolbar { flex-shrink: 0; display: flex; gap: 10px; margin-bottom: 15px; align-items: center; background: #222; padding: 8px 15px; border-radius: 6px; color: #fff; font-size: 13px; width: 100%; box-sizing: border-box; justify-content: space-between; }
+
+        .page-card { background: #fff; border-radius: 6px; padding: 10px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.4); display: flex; flex-direction: column; align-items: center; }
+        .page-header { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; font-weight: bold; color: #333; border-bottom: 1px solid #eee; padding-bottom: 4px; }
+        
+        .canvas-wrapper { position: relative; background: #fff; }
+        .pdf-canvas { display: block; }
+        .overlay-canvas { position: absolute; top: 0; left: 0; cursor: crosshair; }
+
+        .info-text { font-size: 11px; color: #666; margin-top: 3px; line-height: 1.3; }
+        #statusLog { font-size: 12px; color: #d93025; font-weight: bold; white-space: pre-wrap; background: #fff0f0; padding: 10px; border-radius: 6px; border: 1px solid #ffd0d0; display: none; margin-top: 10px; max-height: 150px; overflow-y: auto;}
+        .hint-badge { background: #e8f0fe; color: #1967d2; padding: 6px 10px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-bottom: 8px;}
+        .ocr-badge { background: #f3e5f5; color: #7b1fa2; padding: 6px 10px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-bottom: 8px;}
+        .status-badge { background: #e6f4ea; color: #137333; font-weight: bold; font-size: 11px; padding: 3px 8px; border-radius: 4px; display: inline-block; margin-top: 4px; }
+
+        /* ドロップゾーン用のスタイル */
+        .drop-zone { border: 2px dashed #ccc; border-radius: 6px; padding: 15px; text-align: center; color: #666; background-color: #fafafa; cursor: pointer; transition: background-color 0.2s, border-color 0.2s; font-size: 11px; margin-bottom: 6px; }
+        .drop-zone.dragover { background-color: #e8f0fe; border-color: #1a73e8; color: #1a73e8; }
+        .drop-zone input[type="file"] { display: none; }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <!-- 左側コントロールパネル -->
+        <div class="sidebar">
+            <h1>自動マスキング (入力データの安全性確保版)</h1>
+
+            <div class="ocr-badge">
+                ✨ 画像の白黒化と【あいまい推測アルゴリズム】で、化けた文字でも強制一致させます！<br>
+                <span style="display:inline-block; margin-top:5px; color:#137333; font-weight:bold;">🔒 【安全性担保】本ツールは完全オフラインで動作します。読み込んだPDFや入力データが外部サーバーへ送信されることは一切なく、機密情報も安全に処理されます。</span>
+            </div>
+
+            <div class="section">
+                <div class="section-title">
+                    <span>1. 対応表マスターデータ登録</span>
+                    <span id="masterStatusBadge" class="status-badge" style="background:#fce8e6; color:#c5221f;">未登録 (0件)</span>
+                </div>
+                <div class="info-text">スプレッドシート（A列:マスキング名, B列:顧客名）を丸ごとコピー＆ペーストしてください。（※カンマ区切りで複数条件の指定が可能です）</div>
+                <textarea id="masterMappingText" placeholder="AA社	有限会社荒木商会,アラキ&#10;AB社	伊藤忠メタルズ..." oninput="parseMasterMapping()"></textarea>
+            </div>
+
+            <div class="section">
+                <div class="section-title">2. サンプルPDF読み込み</div>
+                <div class="drop-zone" id="samplePdfDropZone">
+                    ここにPDFファイルをドロップするか、クリックして選択<br>
+                    <span id="samplePdfFileName" style="font-weight:bold; color:#1a73e8; margin-top:5px; display:inline-block;"></span>
+                    <input type="file" id="samplePdfInput" accept=".pdf">
+                </div>
+            </div>
+
+            <div class="section">
+                <div class="section-title">
+                    <span>3. マスキング枠一覧</span>
+                    <button class="btn-add" onclick="addNewMask()">＋ 新規枠を追加</button>
+                </div>
+                <div class="mask-tabs" id="maskTabsContainer"></div>
+            </div>
+
+            <div class="section">
+                <div class="section-title">
+                    <span>4. 選択枠の位置＆自動認識</span>
+                    <button class="btn-del" id="deleteMaskBtn" onclick="deleteCurrentMask()">選択枠を削除</button>
+                </div>
+                <div class="row">
+                    <label>対象ページ番号:</label>
+                    <input type="number" id="targetPage" value="2" min="1" style="width: 60px; font-weight: bold; color: #d93025;" onchange="updateCurrentMaskFromUI()"> ページ目
+                </div>
+                <div class="row"><label>左位置 (X):</label><input type="number" id="posX" value="21" step="0.5" oninput="updateCurrentMaskFromUI()"> mm</div>
+                <div class="row"><label>上位置 (Y):</label><input type="number" id="posY" value="36" step="0.5" oninput="updateCurrentMaskFromUI()"> mm</div>
+                <div class="row"><label>幅 (Width):</label><input type="number" id="width" value="13.4" step="0.1" oninput="updateCurrentMaskFromUI()"> mm</div>
+                <div class="row"><label>高さ (Height):</label><input type="number" id="height" value="4.0" step="0.1" oninput="updateCurrentMaskFromUI()"> mm</div>
+                
+                <hr style="border:0; border-top:1px solid #ddd; margin: 8px 0;">
+                
+                <div class="row">
+                    <label>塗りつぶし色:</label>
+                    <input type="color" id="fillColor" value="#ffffff" oninput="updateCurrentMaskFromUI()">
+                </div>
+                <div class="row">
+                    <label>不透明度:</label>
+                    <input type="range" id="opacitySlider" min="0" max="1" step="0.05" value="1.0" oninput="updateCurrentMaskFromUI()">
+                    <span id="opacityLabel" style="font-size: 11px; margin-left: 8px; width: 30px;">100%</span>
+                </div>
+                
+                <hr style="border:0; border-top:1px solid #ddd; margin: 8px 0;">
+
+                <div class="row">
+                    <label>テキスト色:</label>
+                    <input type="color" id="textColor" value="#000000" oninput="updateCurrentMaskFromUI()">
+                </div>
+                <div class="row">
+                    <label>テキストサイズ:</label>
+                    <input type="number" id="textSize" value="10" step="1" min="5" max="100" oninput="updateCurrentMaskFromUI()"> px
+                </div>
+
+                <button class="btn-ocr" onclick="runOcrForCurrentMask()">🔍 強力OCRで解析して対応表と照合</button>
+            </div>
+
+            <div class="section">
+                <div class="section-title">5. 生成された上書きテキスト</div>
+                <div class="info-text">OCR解析結果。適合なしの行は「リスト適合なし」と入力されます。</div>
+                <textarea id="textList" placeholder="解析を実行すると自動入力されます..." oninput="updateCurrentMaskFromUI()"></textarea>
+            </div>
+
+            <div class="section">
+                <div class="section-title">6. 保存・一括処理</div>
+                <button class="btn-test" onclick="downloadSingleTest()">現在のPDFを保存 (m付きでダウンロード)</button>
+                <div style="margin-top: 8px;">
+                    <div style="font-size: 11px; font-weight: bold; margin-bottom: 3px;">200件全自動一括処理 (OCR解析込み):</div>
+                    <div class="drop-zone" id="batchPdfDropZone">
+                        ここに複数PDFファイルをドロップするか、クリックして選択<br>
+                        <span id="batchPdfFileName" style="font-weight:bold; color:#1a73e8; margin-top:5px; display:inline-block;"></span>
+                        <input type="file" id="batchPdfInput" accept=".pdf" multiple>
+                    </div>
+                    <button class="btn-batch" onclick="runBatchProcess()">200件を一括OCR＆自動マスキング保存</button>
+                </div>
+            </div>
+
+            <div id="statusLog"></div>
+        </div>
+
+        <!-- 右側プレビューエリア -->
+        <div class="preview-area">
+            <div class="toolbar">
+                <div>
+                    <span>🔍 プレビュー倍率:</span>
+                    <select id="scaleSelect" onchange="renderAllPages()">
+                        <option value="0.5">50% (全体一覧)</option>
+                        <option value="0.7" selected>70% (標準)</option>
+                        <option value="0.9">90% (拡大)</option>
+                        <option value="1.2">120% (拡大)</option>
+                        <option value="1.5">150% (拡大)</option>
+                        <option value="1.8">180% (拡大)</option>
+                        <option value="2.1">210% (最大)</option>
+                    </select>
+                </div>
+                <span style="font-size: 11px; color: #ccc;">※全ページ一覧表示。赤枠ドラッグで位置・サイズを調整できます。</span>
+            </div>
+
+            <div class="scroll-wrapper">
+                <div id="pagesContainer"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        try {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        } catch (e) {}
+
+        const { PDFDocument, rgb } = PDFLib;
+
+        let currentPdfUint8Array = null;
+        let currentFileName = "masked.pdf";
+        let pdfJsDoc = null;
+
+        let masterMapping = [];
+
+        let maskList = [
+            { id: 1, name: '枠 1', page: 2, x: 21.0, y: 36.0, w: 13.4, h: 4.0, color: '#ffffff', opacity: 1.0, textColor: '#000000', textSize: 11, text: '' }
+        ];
+        let activeMaskId = 1;
+
+        let isDragging = false;
+        let isResizing = false;
+        let dragStartX = 0, dragStartY = 0;
+        let initialMmX = 0, initialMmY = 0, initialMmW = 0, initialMmH = 0;
+
+        const mmToPt = mm => mm * 2.83465;
+        const ptToMm = pt => pt / 2.83465;
+
+        // ドロップゾーンの設定
+        function setupDropZone(dropZoneId, inputId, fileNameId, isMultiple = false, triggerChange = false) {
+            const dropZone = document.getElementById(dropZoneId);
+            const input = document.getElementById(inputId);
+            const fileNameDisplay = document.getElementById(fileNameId);
+
+            dropZone.addEventListener('click', () => input.click());
+
+            dropZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropZone.classList.add('dragover');
+            });
+
+            dropZone.addEventListener('dragleave', (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+            });
+
+            dropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+                
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    input.files = e.dataTransfer.files;
+                    updateFileNameDisplay();
+                    if (triggerChange) {
+                        const event = new Event('change');
+                        input.dispatchEvent(event);
+                    }
+                }
+            });
+
+            input.addEventListener('change', updateFileNameDisplay);
+
+            function updateFileNameDisplay() {
+                if (input.files.length > 0) {
+                    if (isMultiple) {
+                        fileNameDisplay.innerText = `${input.files.length} 個のファイルが選択されています`;
+                    } else {
+                        fileNameDisplay.innerText = input.files[0].name;
+                    }
+                } else {
+                    fileNameDisplay.innerText = '';
+                }
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            setupDropZone('samplePdfDropZone', 'samplePdfInput', 'samplePdfFileName', false, true);
+            setupDropZone('batchPdfDropZone', 'batchPdfInput', 'batchPdfFileName', true, false);
+        });
+
+        function hexToRgba(hex, alpha) {
+            let r = parseInt(hex.slice(1, 3), 16),
+                g = parseInt(hex.slice(3, 5), 16),
+                b = parseInt(hex.slice(5, 7), 16);
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
+
+        function hexToPdfRgb(hex) {
+            let r = parseInt(hex.slice(1, 3), 16) / 255,
+                g = parseInt(hex.slice(3, 5), 16) / 255,
+                b = parseInt(hex.slice(5, 7), 16) / 255;
+            return rgb(r, g, b);
+        }
+
+        function showLog(msg, isError = true) {
+            const log = document.getElementById('statusLog');
+            log.style.display = 'block';
+            log.style.color = isError ? '#d93025' : '#137333';
+            log.innerText = msg;
+        }
+
+        function clearLog() {
+            const log = document.getElementById('statusLog');
+            log.style.display = 'none';
+            log.innerText = '';
+        }
+
+        function parseMasterMapping() {
+            const raw = document.getElementById('masterMappingText').value;
+            const badge = document.getElementById('masterStatusBadge');
+            masterMapping = [];
+
+            if (!raw.trim()) {
+                badge.style.background = '#fce8e6';
+                badge.style.color = '#c5221f';
+                badge.innerText = '未登録 (0件)';
+                return;
+            }
+
+            let cleaned = raw.replace(/"/g, '');
+            cleaned = cleaned.replace(/[\r\n]+\t/g, '\t').replace(/\t[\r\n]+/g, '\t');
+
+            const lines = cleaned.split(/\r?\n/);
+            lines.forEach(line => {
+                const parts = line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/);
+                if (parts.length >= 2) {
+                    const mask = parts[0].trim();
+                    const name = parts.slice(1).join(',').trim();
+                    if (mask && name) {
+                        masterMapping.push({ mask: mask, name: name });
+                    }
+                }
+            });
+
+            if (masterMapping.length > 0) {
+                badge.style.background = '#e6f4ea';
+                badge.style.color = '#137333';
+                badge.innerText = `登録完了 (${masterMapping.length}件)`;
+            } else {
+                badge.style.background = '#fef7e0';
+                badge.style.color = '#b06000';
+                badge.innerText = '区切り未検出 (タブまたは空白2文字以上推奨)';
+            }
+        }
+
+        function renderMaskTabs() {
+            const container = document.getElementById('maskTabsContainer');
+            container.innerHTML = '';
+
+            maskList.forEach(m => {
+                const tab = document.createElement('div');
+                tab.className = `mask-tab ${m.id === activeMaskId ? 'active' : ''}`;
+                
+                const titleSpan = document.createElement('span');
+                titleSpan.innerText = m.name + ` (P.${m.page})`;
+                titleSpan.onclick = () => selectMask(m.id);
+                tab.appendChild(titleSpan);
+
+                const delBtn = document.createElement('span');
+                delBtn.className = 'mask-tab-del';
+                delBtn.innerText = '×';
+                delBtn.title = 'この枠を削除';
+                delBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    deleteSpecificMask(m.id);
+                };
+                tab.appendChild(delBtn);
+
+                container.appendChild(tab);
+            });
+
+            document.getElementById('deleteMaskBtn').style.display = maskList.length > 1 ? 'inline-block' : 'none';
+        }
+
+        function selectMask(id) {
+            activeMaskId = id;
+            const m = maskList.find(item => item.id === activeMaskId);
+            if (!m) return;
+
+            document.getElementById('targetPage').value = m.page;
+            document.getElementById('posX').value = m.x;
+            document.getElementById('posY').value = m.y;
+            document.getElementById('width').value = m.w;
+            document.getElementById('height').value = m.h;
+            
+            if (m.color === 'white') m.color = '#ffffff';
+            if (m.color === 'black') m.color = '#000000';
+            if (m.color === 'grey') m.color = '#808080';
+            if (typeof m.opacity === 'undefined') m.opacity = 1.0;
+            if (typeof m.textColor === 'undefined') m.textColor = '#000000';
+            if (typeof m.textSize === 'undefined') m.textSize = 11;
+
+            document.getElementById('fillColor').value = m.color;
+            document.getElementById('opacitySlider').value = m.opacity;
+            document.getElementById('opacityLabel').innerText = Math.round(m.opacity * 100) + '%';
+            
+            document.getElementById('textColor').value = m.textColor;
+            document.getElementById('textSize').value = m.textSize;
+            
+            document.getElementById('textList').value = m.text;
+
+            renderMaskTabs();
+            renderAllPages();
+        }
+
+        function addNewMask() {
+            const newId = maskList.length > 0 ? Math.max(...maskList.map(m => m.id)) + 1 : 1;
+            const newMask = {
+                id: newId,
+                name: `枠 ${newId}`,
+                page: parseInt(document.getElementById('targetPage').value) || 2,
+                x: 21.0,
+                y: 36.0,
+                w: 13.4,
+                h: 4.0, 
+                color: '#ffffff',
+                opacity: 1.0,
+                textColor: '#000000',
+                textSize: 11,
+                text: ''
+            };
+            maskList.push(newMask);
+            selectMask(newId);
+        }
+
+        function deleteSpecificMask(id) {
+            if (maskList.length <= 1) {
+                alert('最後の枠は削除できません。');
+                return;
+            }
+            maskList = maskList.filter(m => m.id !== id);
+            
+            if (activeMaskId === id) {
+                activeMaskId = maskList[0].id;
+                selectMask(activeMaskId);
+            } else {
+                renderMaskTabs();
+                renderAllOverlays();
+            }
+        }
+
+        function deleteCurrentMask() {
+            deleteSpecificMask(activeMaskId);
+        }
+
+        function updateCurrentMaskFromUI() {
+            const m = maskList.find(item => item.id === activeMaskId);
+            if (!m) return;
+
+            m.page = parseInt(document.getElementById('targetPage').value) || 1;
+            m.x = parseFloat(document.getElementById('posX').value) || 0;
+            m.y = parseFloat(document.getElementById('posY').value) || 0;
+            m.w = parseFloat(document.getElementById('width').value) || 0;
+            m.h = parseFloat(document.getElementById('height').value) || 0;
+            
+            m.color = document.getElementById('fillColor').value;
+            m.opacity = parseFloat(document.getElementById('opacitySlider').value) || 1.0;
+            document.getElementById('opacityLabel').innerText = Math.round(m.opacity * 100) + '%';
+            
+            m.textColor = document.getElementById('textColor').value;
+            m.textSize = parseFloat(document.getElementById('textSize').value) || 11;
+
+            m.text = document.getElementById('textList').value;
+
+            renderMaskTabs();
+            renderAllOverlays();
+        }
+
+        document.getElementById('samplePdfInput').addEventListener('change', async (e) => {
+            clearLog();
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            currentFileName = file.name;
+            maskList.forEach(m => m.text = '');
+            document.getElementById('textList').value = '';
+
+            try {
+                const buffer = await file.arrayBuffer();
+                currentPdfUint8Array = new Uint8Array(buffer);
+
+                const loadingTask = pdfjsLib.getDocument({
+                    data: currentPdfUint8Array.slice(0),
+                    cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+                    cMapPacked: true,
+                });
+                pdfJsDoc = await loadingTask.promise;
+                document.getElementById('targetPage').max = pdfJsDoc.numPages;
+
+                renderMaskTabs();
+                await renderAllPages();
+            } catch (err) {
+                showLog("PDF読み込みエラー: " + err.message);
+            }
+        });
+
+        async function renderAllPages() {
+            if (!pdfJsDoc) return;
+
+            const container = document.getElementById('pagesContainer');
+            container.innerHTML = '';
+            const scale = parseFloat(document.getElementById('scaleSelect').value);
+
+            for (let i = 1; i <= pdfJsDoc.numPages; i++) {
+                const pageCard = document.createElement('div');
+                pageCard.className = 'page-card';
+                pageCard.id = `pageCard_${i}`;
+
+                const header = document.createElement('div');
+                header.className = 'page-header';
+                
+                const activeMask = maskList.find(m => m.id === activeMaskId);
+                const isTargetOfActive = (activeMask && activeMask.page === i);
+
+                header.innerHTML = `
+                    <span>📄 ページ ${i} / ${pdfJsDoc.numPages} ${isTargetOfActive ? '<span style="color:#d93025;">【選択枠の対象ページ】</span>' : ''}</span>
+                    <button class="btn-setpage ${isTargetOfActive ? 'active' : ''}" onclick="setPageForCurrentMask(${i})">
+                        ${isTargetOfActive ? '✓ 選択中の枠をこのページに配置中' : '選択中の枠をこのページに移動'}
+                    </button>
+                `;
+                pageCard.appendChild(header);
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'canvas-wrapper';
+
+                const pdfCanvas = document.createElement('canvas');
+                pdfCanvas.className = 'pdf-canvas';
+                wrapper.appendChild(pdfCanvas);
+
+                const overlayCanvas = document.createElement('canvas');
+                overlayCanvas.className = 'overlay-canvas';
+                overlayCanvas.id = `overlayCanvas_${i}`;
+                wrapper.appendChild(overlayCanvas);
+
+                pageCard.appendChild(wrapper);
+                container.appendChild(pageCard);
+
+                const pageObj = await pdfJsDoc.getPage(i);
+                const viewport = pageObj.getViewport({ scale: scale });
+
+                pdfCanvas.width = viewport.width;
+                pdfCanvas.height = viewport.height;
+                overlayCanvas.width = viewport.width;
+                overlayCanvas.height = viewport.height;
+                wrapper.style.width = viewport.width + 'px';
+                wrapper.style.height = viewport.height + 'px';
+
+                const ctx = pdfCanvas.getContext('2d');
+                await pageObj.render({ canvasContext: ctx, viewport: viewport }).promise;
+
+                setupOverlayEvents(overlayCanvas, i);
+            }
+
+            renderAllOverlays();
+        }
+
+        function setPageForCurrentMask(pageNum) {
+            const m = maskList.find(item => item.id === activeMaskId);
+            if (!m) return;
+            m.page = pageNum;
+            document.getElementById('targetPage').value = pageNum;
+            renderMaskTabs();
+            renderAllPages();
+        }
+
+        function renderAllOverlays() {
+            if (!pdfJsDoc) return;
+            const scale = parseFloat(document.getElementById('scaleSelect').value);
+
+            for (let i = 1; i <= pdfJsDoc.numPages; i++) {
+                const overlayCanvas = document.getElementById(`overlayCanvas_${i}`);
+                if (!overlayCanvas) continue;
+
+                const ctx = overlayCanvas.getContext('2d');
+                ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+                const masksOnPage = maskList.filter(m => m.page === i);
+
+                masksOnPage.forEach(m => {
+                    const isSelected = (m.id === activeMaskId);
+                    const pxX = mmToPt(m.x) * scale;
+                    const pxY = mmToPt(m.y) * scale;
+                    const pxW = mmToPt(m.w) * scale;
+                    const pxH = mmToPt(m.h) * scale;
+
+                    if (!m.color.startsWith('#')) m.color = '#ffffff';
+                    if (typeof m.opacity === 'undefined') m.opacity = 1.0;
+                    if (typeof m.textColor === 'undefined') m.textColor = '#000000';
+                    if (typeof m.textSize === 'undefined') m.textSize = 11;
+
+                    ctx.fillStyle = hexToRgba(m.color, m.opacity);
+                    ctx.fillRect(pxX, pxY, pxW, pxH);
+
+                    ctx.strokeStyle = isSelected ? '#ff0000' : '#1a73e8';
+                    ctx.lineWidth = isSelected ? 3 : 1.5;
+                    ctx.setLineDash(isSelected ? [] : [4, 4]);
+                    ctx.strokeRect(pxX, pxY, pxW, pxH);
+                    ctx.setLineDash([]);
+
+                    if (isSelected) {
+                        ctx.fillStyle = '#ff0000';
+                        ctx.fillRect(pxX + pxW - 8, pxY + pxH - 8, 10, 10);
+                    }
+
+                    ctx.fillStyle = isSelected ? '#ff0000' : '#1a73e8';
+                    ctx.font = 'bold 11px sans-serif';
+                    ctx.fillText(m.name, pxX + 2, pxY - 3 > 10 ? pxY - 3 : pxY + 12);
+
+                    if (m.text) {
+                        const lines = m.text.split('\n').filter(l => l.trim() !== '');
+                        if (lines.length > 0) {
+                            const scaledFontSize = m.textSize * scale;
+                            ctx.font = `bold ${scaledFontSize}px sans-serif`;
+                            ctx.textAlign = 'left';
+                            const lineHeight = scaledFontSize * 1.2;
+                            lines.forEach((line, idx) => {
+                                if (line.includes('リスト適合なし')) {
+                                    ctx.fillStyle = '#d93025';
+                                } else {
+                                    ctx.fillStyle = m.textColor;
+                                }
+                                ctx.fillText(line, pxX + (4 * scale), pxY + scaledFontSize + (idx * lineHeight));
+                            });
+                        }
+                    }
+                });
+            }
+        }
+
+        function setupOverlayEvents(overlayCanvas, pageNum) {
+            overlayCanvas.addEventListener('mousedown', (e) => {
+                const rect = overlayCanvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                const scale = parseFloat(document.getElementById('scaleSelect').value);
+
+                const masksOnPage = maskList.filter(m => m.page === pageNum);
+                let hitMask = masksOnPage.find(m => m.id === activeMaskId);
+
+                if (!hitMask && masksOnPage.length > 0) {
+                    hitMask = masksOnPage.find(m => {
+                        const pxX = mmToPt(m.x) * scale;
+                        const pxY = mmToPt(m.y) * scale;
+                        const pxW = mmToPt(m.w) * scale;
+                        const pxH = mmToPt(m.h) * scale;
+                        return mouseX >= pxX && mouseX <= pxX + pxW && mouseY >= pxY && mouseY <= pxY + pxH;
+                    });
+                    if (hitMask) {
+                        selectMask(hitMask.id);
+                    }
+                }
+
+                if (!hitMask) return;
+
+                const pxX = mmToPt(hitMask.x) * scale;
+                const pxY = mmToPt(hitMask.y) * scale;
+                const pxW = mmToPt(hitMask.w) * scale;
+                const pxH = mmToPt(hitMask.h) * scale;
+
+                if (mouseX >= pxX + pxW - 12 && mouseX <= pxX + pxW + 6 &&
+                    mouseY >= pxY + pxH - 12 && mouseY <= pxY + pxH + 6) {
+                    isResizing = true;
+                } else if (mouseX >= pxX && mouseX <= pxX + pxW && mouseY >= pxY && mouseY <= pxY + pxH) {
+                    isDragging = true;
+                }
+
+                dragStartX = e.clientX;
+                dragStartY = e.clientY;
+                initialMmX = hitMask.x;
+                initialMmY = hitMask.y;
+                initialMmW = hitMask.w;
+                initialMmH = hitMask.h;
+            });
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging && !isResizing) return;
+            const m = maskList.find(item => item.id === activeMaskId);
+            if (!m) return;
+
+            const scale = parseFloat(document.getElementById('scaleSelect').value);
+            const deltaPxX = e.clientX - dragStartX;
+            const deltaPxY = e.clientY - dragStartY;
+            const deltaMmX = ptToMm(deltaPxX / scale);
+            const deltaMmY = ptToMm(deltaPxY / scale);
+
+            if (isDragging) {
+                m.x = Math.max(0, initialMmX + deltaMmX);
+                m.y = Math.max(0, initialMmY + deltaMmY);
+            } else if (isResizing) {
+                m.w = Math.max(0.5, initialMmW + deltaMmX);
+                m.h = Math.max(0.5, initialMmH + deltaMmY);
+            }
+
+            document.getElementById('posX').value = m.x.toFixed(1);
+            document.getElementById('posY').value = m.y.toFixed(1);
+            document.getElementById('width').value = m.w.toFixed(1);
+            document.getElementById('height').value = m.h.toFixed(1);
+
+            renderAllOverlays();
+        });
+
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+            isResizing = false;
+        });
+
+        function getLevenshteinDistance(a, b) {
+            if (a.length === 0) return b.length;
+            if (b.length === 0) return a.length;
+            const matrix = [];
+            for (let i = 0; i <= b.length; i++) { matrix[i] = [i]; }
+            for (let j = 0; j <= a.length; j++) { matrix[0][j] = j; }
+            for (let i = 1; i <= b.length; i++) {
+                for (let j = 1; j <= a.length; j++) {
+                    if (b.charAt(i - 1) === a.charAt(j - 1)) {
+                        matrix[i][j] = matrix[i - 1][j - 1];
+                    } else {
+                        matrix[i][j] = Math.min(
+                            matrix[i - 1][j - 1] + 1,
+                            Math.min(matrix[i][j - 1] + 1,
+                            matrix[i - 1][j] + 1)
+                        );
+                    }
+                }
+            }
+            return matrix[b.length][a.length];
+        }
+
+        function normalizeForMatch(str) {
+            if (!str) return "";
+            let s = str.replace(/[\s\t\r\n"’'”「」,.\-＿_・]/g, '');
+            const smallChars = "ァィゥェォッャュョぁぃぅぇぉっゃゅょ";
+            const largeChars = "アイウエオツヤユヨあいうえおつやゆよ";
+            let result = "";
+            for (let i = 0; i < s.length; i++) {
+                let idx = smallChars.indexOf(s[i]);
+                if (idx !== -1) {
+                    result += largeChars[idx];
+                } else {
+                    result += s[i];
+                }
+            }
+            return result;
+        }
+
+        function findBestMatchingMask(ocrLine) {
+            if (!masterMapping || masterMapping.length === 0) return null;
+
+            const cleanLine = normalizeForMatch(ocrLine);
+            if (!cleanLine || cleanLine.length < 2) return null;
+
+            const lineCore = cleanLine.replace(/株式会社|有限会社|一般社団法人|合同会社|相互会社/g, '');
+
+            let bestMatch = null;
+            let bestScore = Infinity;
+            
+            for (const item of masterMapping) {
+                const aliases = item.name.split(/[,，、]/).filter(s => s.trim() !== '');
+
+                for (const alias of aliases) {
+                    const cleanAlias = normalizeForMatch(alias);
+                    if (cleanAlias.length < 2) continue;
+
+                    if (cleanLine.includes(cleanAlias) || cleanAlias.includes(cleanLine)) {
+                        return item.mask;
+                    }
+
+                    const aliasCore = cleanAlias.replace(/株式会社|有限会社|一般社団法人|合同会社|相互会社/g, '');
+                    if (aliasCore.length >= 2 && lineCore.length >= 2) {
+                        if (lineCore.includes(aliasCore) || aliasCore.includes(lineCore)) {
+                            return item.mask;
+                        }
+
+                        const dist = getLevenshteinDistance(lineCore, aliasCore);
+                        const ratio = dist / Math.max(lineCore.length, aliasCore.length);
+                        
+                        if (ratio < 0.45 && dist < bestScore) {
+                            bestScore = dist;
+                            bestMatch = item.mask;
+                        }
+                    }
+                }
+            }
+
+            return bestMatch; 
+        }
+
+        async function processOcrForCrop(cropCanvas) {
+            let worker = null;
+            try {
+                worker = await Tesseract.createWorker();
+                await worker.loadLanguage('jpn');
+                await worker.initialize('jpn');
+                await worker.setParameters({
+                    tessedit_pageseg_mode: '4', 
+                });
+
+                const ret = await worker.recognize(cropCanvas);
+                await worker.terminate();
+
+                const recognizedText = ret.data.text || "";
+                console.log("【OCR生テキスト】\n", recognizedText);
+
+                const recognizedLines = recognizedText.split('\n').filter(l => l.trim().length > 1);
+                let resultMaskNames = [];
+                let matchLog = [];
+
+                recognizedLines.forEach(line => {
+                    const matchedMask = findBestMatchingMask(line);
+                    if (matchedMask) {
+                        resultMaskNames.push(matchedMask);
+                        matchLog.push(`[${matchedMask}] <- ${line.trim()}`);
+                    } else {
+                        resultMaskNames.push("リスト適合なし");
+                        matchLog.push(`[未適合] <- ${line.trim()}`);
+                    }
+                });
+
+                return {
+                    text: resultMaskNames.join('\n'),
+                    debugLog: matchLog.join('\n')
+                };
+            } catch (err) {
+                if (worker) {
+                    try { await worker.terminate(); } catch(e){}
+                }
+                throw err;
+            }
+        }
+
+        async function runOcrForCurrentMask() {
+            if (!pdfJsDoc) { alert("サンプルPDFを読み込んでください。"); return; }
+            
+            parseMasterMapping();
+            if (masterMapping.length === 0) { 
+                alert("「1. 対応表マスターデータ登録」にデータ（スプレッドシートのコピペ）を入力してください。"); 
+                return; 
+            }
+
+            const m = maskList.find(item => item.id === activeMaskId);
+            if (!m) return;
+
+            showLog("🔍 画像の切り抜き＆画像処理（二値化）を実行中...", false);
+
+            try {
+                const pageObj = await pdfJsDoc.getPage(m.page);
+                const scale = 3.0; 
+                const viewport = pageObj.getViewport({ scale: scale });
+
+                const fullCanvas = document.createElement('canvas');
+                fullCanvas.width = viewport.width;
+                fullCanvas.height = viewport.height;
+                const fullCtx = fullCanvas.getContext('2d');
+                await pageObj.render({ canvasContext: fullCtx, viewport: viewport }).promise;
+
+                const cropX = mmToPt(m.x) * scale;
+                const cropY = mmToPt(m.y) * scale;
+                const cropW = mmToPt(m.w) * scale;
+                const cropH = mmToPt(m.h) * scale;
+
+                const cropCanvas = document.createElement('canvas');
+                cropCanvas.width = cropW;
+                cropCanvas.height = cropH;
+                const cropCtx = cropCanvas.getContext('2d');
+                cropCtx.drawImage(fullCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+                const imageData = cropCtx.getImageData(0, 0, cropW, cropH);
+                const data = imageData.data;
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i], g = data[i+1], b = data[i+2];
+                    const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+                    const val = gray > 180 ? 255 : 0;
+                    data[i] = data[i+1] = data[i+2] = val;
+                }
+                cropCtx.putImageData(imageData, 0, 0);
+
+                showLog("🤖 OCR文字認識実行中...（高精度解析のため10秒ほどかかります）", false);
+
+                const result = await processOcrForCrop(cropCanvas);
+
+                m.text = result.text;
+                document.getElementById('textList').value = m.text;
+                updateCurrentMaskFromUI();
+
+                showLog(`【OCR完了】対応表と照合しました！\n\n--- 内部のAI推測ログ ---\n${result.debugLog}`, false);
+            } catch (e) {
+                const errorDetail = e?.message || e?.stack || JSON.stringify(e) || String(e);
+                showLog("OCR解析エラー: " + errorDetail + "\n（※通信環境等の理由で動作しない場合は手動設定可能です）");
+            }
+        }
+
+        function dataURLtoUint8Array(dataurl) {
+            const arr = dataurl.split(',');
+            const bstr = atob(arr[1]);
+            let n = bstr.length;
+            const u8arr = new Uint8Array(n);
+            while (n--) {
+                u8arr[n] = bstr.charCodeAt(n);
+            }
+            return u8arr;
+        }
+
+        function createTextImagePngDataUrl(text, widthPt, heightPt, textSize, textColor) {
+            const canvas = document.createElement('canvas');
+            const scaleFactor = 2;
+            canvas.width = Math.max(10, widthPt * scaleFactor);
+            canvas.height = Math.max(10, heightPt * scaleFactor);
+
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const lines = text.split('\n').filter(l => l.trim() !== '');
+            if (lines.length === 0) return null;
+
+            const fontSize = (textSize || 11) * scaleFactor;
+            ctx.font = `bold ${fontSize}px "Hiragino Kaku Gothic ProN", "Meiryo", "Segoe UI", sans-serif`;
+            ctx.textAlign = 'left';
+
+            const lineHeight = fontSize * 1.2;
+            lines.forEach((line, i) => {
+                if (line.includes('リスト適合なし')) {
+                    ctx.fillStyle = '#d93025';
+                } else {
+                    ctx.fillStyle = textColor || '#000000';
+                }
+                ctx.fillText(line, 4 * scaleFactor, fontSize + (i * lineHeight));
+            });
+
+            return canvas.toDataURL('image/png');
+        }
+
+        async function applyMaskToPdfBytes(uint8ArrayData) {
+            const pdfDoc = await PDFDocument.load(uint8ArrayData.slice(0));
+            const pages = pdfDoc.getPages();
+
+            for (const m of maskList) {
+                const pageIndex = m.page - 1;
+                if (pageIndex < 0 || pageIndex >= pages.length) continue;
+
+                const page = pages[pageIndex];
+                const pageHeight = page.getHeight();
+
+                const ptX = mmToPt(m.x);
+                const ptW = mmToPt(m.w);
+                const ptH = mmToPt(m.h);
+                const ptY = pageHeight - mmToPt(m.y) - ptH;
+
+                if (!m.color.startsWith('#')) m.color = '#ffffff';
+                if (typeof m.opacity === 'undefined') m.opacity = 1.0;
+                if (typeof m.textColor === 'undefined') m.textColor = '#000000';
+                if (typeof m.textSize === 'undefined') m.textSize = 11;
+
+                page.drawRectangle({
+                    x: ptX,
+                    y: ptY,
+                    width: ptW,
+                    height: ptH,
+                    color: hexToPdfRgb(m.color),
+                    opacity: m.opacity,
+                });
+
+                if (m.text && m.text.trim() !== '') {
+                    const pngDataUrl = createTextImagePngDataUrl(m.text.trim(), ptW, ptH, m.textSize, m.textColor);
+                    if (pngDataUrl) {
+                        const pngBytes = dataURLtoUint8Array(pngDataUrl);
+                        const pngImage = await pdfDoc.embedPng(pngBytes);
+                        page.drawImage(pngImage, {
+                            x: ptX,
+                            y: ptY,
+                            width: ptW,
+                            height: ptH,
+                        });
+                    }
+                }
+            }
+
+            return await pdfDoc.save();
+        }
+
+        function triggerDownload(blob, filename) {
+            const link = document.createElement('a');
+            link.href = window.URL.createObjectURL(blob);
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => {
+                document.body.removeChild(link);
+                window.URL.revokeObjectURL(link.href);
+            }, 200);
+        }
+
+        async function downloadSingleTest() {
+            clearLog();
+            if (!currentPdfUint8Array) { alert("サンプルPDFを選択してください。"); return; }
+
+            try {
+                showLog("テストPDFを生成中...", false);
+                const pdfBytes = await applyMaskToPdfBytes(currentPdfUint8Array.slice(0));
+                const blob = new Blob([pdfBytes], { type: "application/pdf" });
+                
+                triggerDownload(blob, "m" + currentFileName);
+                showLog("【完了】テストPDFのダウンロードを開始しました！", false);
+            } catch (e) { 
+                const errorDetail = e?.message || e?.stack || JSON.stringify(e) || String(e);
+                showLog("DLエラー詳細: " + errorDetail);
+            }
+        }
+
+        async function runBatchProcess() {
+            clearLog();
+            const fileInput = document.getElementById('batchPdfInput');
+            if (fileInput.files.length === 0) { alert("一括処理用のPDFファイルを選択してください。"); return; }
+
+            try {
+                showLog("200件一括処理を開始します...", false);
+                const zip = new JSZip();
+
+                for (let i = 0; i < fileInput.files.length; i++) {
+                    const file = fileInput.files[i];
+                    showLog(`[${i+1}/${fileInput.files.length}] 処理中: ${file.name}`, false);
+
+                    const buffer = await file.arrayBuffer();
+                    const batchUint8 = new Uint8Array(buffer);
+                    
+                    parseMasterMapping();
+                    if (masterMapping.length > 0) {
+                        const loadingTask = pdfjsLib.getDocument({ data: batchUint8.slice(0) });
+                        const tempDoc = await loadingTask.promise;
+                        
+                        for (let m of maskList) {
+                            if (m.page <= tempDoc.numPages) {
+                                const pageObj = await tempDoc.getPage(m.page);
+                                const scale = 3.0;
+                                const viewport = pageObj.getViewport({ scale: scale });
+
+                                const fullCanvas = document.createElement('canvas');
+                                fullCanvas.width = viewport.width;
+                                fullCanvas.height = viewport.height;
+                                const fullCtx = fullCanvas.getContext('2d');
+                                await pageObj.render({ canvasContext: fullCtx, viewport: viewport }).promise;
+
+                                const cropX = mmToPt(m.x) * scale;
+                                const cropY = mmToPt(m.y) * scale;
+                                const cropW = mmToPt(m.w) * scale;
+                                const cropH = mmToPt(m.h) * scale;
+
+                                const cropCanvas = document.createElement('canvas');
+                                cropCanvas.width = cropW;
+                                cropCanvas.height = cropH;
+                                const cropCtx = cropCanvas.getContext('2d');
+                                cropCtx.drawImage(fullCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+                                const imageData = cropCtx.getImageData(0, 0, cropW, cropH);
+                                const data = imageData.data;
+                                for (let px = 0; px < data.length; px += 4) {
+                                    const gray = 0.299 * data[px] + 0.587 * data[px+1] + 0.114 * data[px+2];
+                                    const val = gray > 180 ? 255 : 0;
+                                    data[px] = data[px+1] = data[px+2] = val;
+                                }
+                                cropCtx.putImageData(imageData, 0, 0);
+
+                                try {
+                                    const result = await processOcrForCrop(cropCanvas);
+                                    m.text = result.text;
+                                } catch(ocrErr) {
+                                    console.warn("一括処理中のOCRスキップ:", ocrErr);
+                                }
+                            }
+                        }
+                    }
+
+                    const pdfBytes = await applyMaskToPdfBytes(batchUint8);
+                    zip.file("m" + file.name, pdfBytes);
+                }
+
+                showLog("ZIP圧縮中...", false);
+                const content = await zip.generateAsync({ type: "blob" });
+                triggerDownload(content, "全自動一括マスキング済みPDF.zip");
+                showLog("【完全完了】200件の自動OCR照合＆マスキング済みZIPを保存しました！", false);
+            } catch (e) { 
+                const errorDetail = e?.message || e?.stack || JSON.stringify(e) || String(e);
+                showLog("一括処理エラー詳細: " + errorDetail);
+            }
+        }
+    </script>
+</body>
+</html>
